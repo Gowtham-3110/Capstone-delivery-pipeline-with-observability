@@ -1,0 +1,15 @@
+{
+  "service_name": "release-pulse",
+  "environment": "production",
+  "host": "0.0.0.0",
+  "port": 8082,
+  "log_level": "INFO",
+  "max_error_rate_percent": 1.0,
+  "max_p95_latency_ms": 200.0,
+  "simulate_failure_rate": 0.0,
+  "config_checksum": "production-v1",
+  "dependencies": {
+    "feature_store": "ok",
+    "metrics_sink": "ok"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "service_name": "release-pulse",
+  "environment": "staging",
+  "host": "0.0.0.0",
+  "port": 8081,
+  "log_level": "INFO",
+  "max_error_rate_percent": 5.0,
+  "max_p95_latency_ms": 250.0,
+  "simulate_failure_rate": 0.0,
+  "config_checksum": "staging-v1",
+  "dependencies": {
+    "feature_store": "ok",
+    "metrics_sink": "ok"
+  }
+}

@@ -1,0 +1,63 @@
+services:
+  app-staging:
+    build: .
+    container_name: release-pulse-staging
+    environment:
+      APP_ENV: staging
+      PORT: "8081"
+      APP_VERSION: ${APP_VERSION:-1.0.0-staging}
+      SIMULATE_FAILURE_RATE: ${STAGING_FAILURE_RATE:-0.0}
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  app-production:
+    build: .
+    container_name: release-pulse-production
+    environment:
+      APP_ENV: production
+      PORT: "8082"
+      APP_VERSION: ${APP_VERSION:-1.0.0-prod}
+      SIMULATE_FAILURE_RATE: "0.0"
+    ports:
+      - "8082:8082"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: release-pulse-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - app-staging
+      - app-production
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    container_name: release-pulse-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus

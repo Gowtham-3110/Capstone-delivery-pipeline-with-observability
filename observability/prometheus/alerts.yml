@@ -1,0 +1,38 @@
+groups:
+  - name: release-verification-alerts
+    rules:
+      - alert: ReleaseHighErrorRate
+        expr: |
+          (
+            sum by (environment, version) (rate(http_request_errors_total[1m]))
+            /
+            clamp_min(sum by (environment, version) (rate(http_requests_total{path!~"/healthz|/readyz"}[1m])), 0.001)
+          ) > 0.05
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx error rate in {{ $labels.environment }} ({{ $labels.version }})"
+          description: "5xx error ratio exceeded 5% for 30s on version {{ $labels.version }} in {{ $labels.environment }}. Block promotion or trigger rollback."
+
+      - alert: ServiceDownOrUnready
+        expr: up == 0 or app_ready == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service unavailable or not ready in {{ $labels.job }}"
+          description: "Target {{ $labels.instance }} failed readiness or scrape checks for 30s."
+
+      - alert: ReleaseHighLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, environment, version) (rate(http_request_duration_seconds_bucket{path!~"/healthz|/readyz"}[1m]))
+          ) > 0.25
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High p95 latency in {{ $labels.environment }} ({{ $labels.version }})"
+          description: "P95 request latency exceeded 250ms for 1m."

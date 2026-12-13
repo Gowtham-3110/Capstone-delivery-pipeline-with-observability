@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: Release Observability
+    orgId: 1
+    folder: Delivery
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,129 @@
+name: Delivery Pipeline with Observability Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      simulate_failure_rate:
+        description: "Optional staging failure rate (0.0 - 1.0) to test the promotion gate"
+        required: false
+        default: "0.0"
+
+jobs:
+  test:
+    name: Test & Static Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile check
+        run: python -m compileall app scripts tests
+      - name: Run unit and gate tests
+        run: python -m unittest discover -s tests -v
+
+  build:
+    name: Build Release Image
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build container image
+        run: docker build -t release-pulse:${{ github.sha }} .
+      - name: Save image artifact for staged deploys
+        run: docker save release-pulse:${{ github.sha }} -o release-pulse.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-image
+          path: release-pulse.tar
+          retention-days: 1
+
+  deploy-staging:
+    name: Deploy Staging & Evaluate Promotion Gate
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: http://localhost:8081/healthz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-image
+      - name: Load release image
+        run: docker load -i release-pulse.tar
+      - name: Start staging container
+        run: |
+          docker run -d --name release-pulse-staging \
+            -p 8081:8081 \
+            -e APP_ENV=staging \
+            -e APP_VERSION=${{ github.sha }} \
+            -e SIMULATE_FAILURE_RATE=${{ github.event.inputs.simulate_failure_rate || '0.0' }} \
+            release-pulse:${{ github.sha }}
+      - name: Wait for staging healthz
+        run: |
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:8081/healthz; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Run promotion gate (health, readiness, smoke traffic, 5xx error signal)
+        run: |
+          python scripts/promotion_gate.py \
+            --url http://127.0.0.1:8081 \
+            --expected-version ${{ github.sha }} \
+            --max-error-rate 5.0 \
+            --smoke-requests 20
+      - name: Capture structured JSON logs
+        if: always()
+        run: docker logs release-pulse-staging --tail 25
+      - name: Cleanup staging container
+        if: always()
+        run: docker rm -f release-pulse-staging || true
+
+  deploy-production:
+    name: Promote & Verify Production
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: http://localhost:8082/healthz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-image
+      - name: Load release image
+        run: docker load -i release-pulse.tar
+      - name: Deploy production container
+        run: |
+          docker run -d --name release-pulse-production \
+            -p 8082:8082 \
+            -e APP_ENV=production \
+            -e APP_VERSION=${{ github.sha }} \
+            release-pulse:${{ github.sha }}
+      - name: Verify production release signal
+        run: |
+          sleep 2
+          python scripts/promotion_gate.py \
+            --url http://127.0.0.1:8082 \
+            --expected-version ${{ github.sha }} \
+            --max-error-rate 1.0 \
+            --smoke-requests 10
+      - name: Capture production structured logs
+        if: always()
+        run: docker logs release-pulse-production --tail 25
+      - name: Cleanup production container
+        if: always()
+        run: docker rm -f release-pulse-production || true
